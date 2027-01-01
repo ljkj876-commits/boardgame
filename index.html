@@ -2678,12 +2678,21 @@ function checkWord(room, game, round) {
   const r = rng(`${room.code}|${game}|${round}|check`);
   return W1[Math.floor(r() * W1.length)] + ' ' + W2[Math.floor(r() * W2.length)];
 }
-if (typeof module !== 'undefined') module.exports = { PEOPLE, MIN_PLAYERS, MAX_ROUND, rng, shuffle, range, deckPick, ABC, RANDOM_MAX, makeCode, readCode, codeProblem, checkWord };
+// '이 주제 했어요'로 넘긴 주제는 건너뛴다. 넘긴 판만 바뀌고, 대신 쓸 것은 묶음 뒤쪽에서 가져온다
+const topicId = text => { let h = 5381; for (const c of String(text)) h = (h * 33 ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+function freshPick(list, key, round, done = []) {
+  const n = list.length, first = deckPick(key, n, round);
+  if (!done.includes(topicId(list[first]))) return first;
+  const base = Math.floor((round - 1) / n) * n;
+  for (let j = 0; j < n; j++) { const c = deckPick(key, n, base + 1 + (((n - round - j) % n) + n) % n); if (!done.includes(topicId(list[c]))) return c; }
+  return first;
+}
+if (typeof module !== 'undefined') module.exports = { topicId, freshPick, PEOPLE, MIN_PLAYERS, MAX_ROUND, rng, shuffle, range, deckPick, ABC, RANDOM_MAX, makeCode, readCode, codeProblem, checkWord };
 
 </script><script>
 // 게임 1: 하아라고 말하는 게임. 화면과 상관없는 규칙만 둔다
 if (typeof module !== 'undefined') Object.assign(globalThis, require('./engine.js'));
-// 상황은 A~J 10개. 사람마다 따로 뽑으므로 같은 상황을 여럿이 받을 수 있다
+// 상황은 A~J 10개. 섞어서 한 사람에 하나씩 나눠 주므로 한 판에서 겹치지 않는다
 const HAA_TOPICS = [
   ['하아', ['전 애인 결혼 소식을 들음', '뜨거운 온천탕에 몸을 담금', '불닭 먹고 혀에 불이 남', '읽씹한 애가 SNS는 올림', '짝사랑이 내 사진에 하트를 누름', '애인 언 손에 입김을 불어 줌', '다이어트 첫날 치킨 냄새', '금요일 6시에 새 업무가 옴', '숙취로 눈 뜬 아침', '내 흑역사 영상을 발견함']],
   ['뭐야', ['애인 폰에 모르는 하트 알림', '통장에 모르는 100만 원이 들어옴', '새벽 2시 전 애인의 "자니?"', '친구들 단톡방에 나만 빠진 걸 앎', '소개팅 상대가 내 상사임', '술 깨고 보낸 메시지를 확인함', '고백했는데 웃음이 돌아옴', '밤길 뒤에서 이상한 소리가 남', '친구가 갑자기 내 머리를 쓰다듬음', '몰래카메라인 걸 눈치챔']],
@@ -2713,7 +2722,7 @@ function dealHaa(room, round, topicCount = HAA_TOPICS.length) {
     }
     topic = d[(round - 1) % topicCount];
   }
-  const pick = rng(seed + '|letter'), letters = range(n).map(() => shuffle(range(L), pick)[0]);
+  const pick = rng(seed + '|letter'), letters = shuffle(range(L), pick).slice(0, n);
   // 짝수 판은 바로 앞 홀수 판의 순서를 거꾸로 쓴다. 일찍 연기한 사람이 다음 판에는 늦게 연기한다
   const base = round && round % 2 === 0 ? round - 1 : round || 'practice';
   const turn = shuffle(range(n), rng(`${room.code}|haa|${base}|turn`));
@@ -2752,7 +2761,7 @@ if (typeof module !== 'undefined') module.exports = { INSIDER_WORDS, INSIDER_PRA
 if (typeof module !== 'undefined') Object.assign(globalThis, require('./engine.js'), require('./words.js'));
 
 // round 0은 연습 판. 단어도 시드도 본 게임과 다르다
-function dealInsider(room, round, wordCount = INSIDER_WORDS.length) {
+function dealInsider(room, round, wordCount = INSIDER_WORDS.length, done = []) {
   const n = room.players.length;
   if (n < 4) throw new RangeError('4명 이상');
   if (!Number.isInteger(round) || round < 0 || round > MAX_ROUND) throw new RangeError('판 번호는 0~99');
@@ -2761,7 +2770,7 @@ function dealInsider(room, round, wordCount = INSIDER_WORDS.length) {
   const master = round ? deckPick(key + '|master', n, round) : Math.floor(rng(`${key}|practice|master`)() * n);
   const others = range(n).filter(i => i !== master);
   const insider = others[Math.floor(rng(`${key}|${tag}|insider`)() * others.length)];
-  return { master, insider, word: round ? deckPick(key + '|word', wordCount, round) : -1 };
+  return { master, insider, word: round ? freshPick(INSIDER_WORDS.slice(0, wordCount), key + '|word', round, done) : -1 };
 }
 const roleOf = (deal, me) => (me === deal.master ? 'master' : me === deal.insider ? 'insider' : 'citizen');
 const insiderWord = deal => (deal.word < 0 ? INSIDER_PRACTICE : INSIDER_WORDS[deal.word]);
@@ -3418,7 +3427,7 @@ const MAJORITY_PROMPTS = [
 "내 인생을 영화로 만든다면 가장 어울리는 장르는?",
 "지금 이 방 친구들과 다음 여행지로 가고 싶은 곳은?"
 ];
-const dealMajority = (room, round) => ({ prompt: round ? MAJORITY_PROMPTS[deckPick(`${room.code}|majority`, MAJORITY_PROMPTS.length, round)] : MAJORITY_PRACTICE });
+const dealMajority = (room, round, done) => ({ prompt: round ? MAJORITY_PROMPTS[freshPick(MAJORITY_PROMPTS, `${room.code}|majority`, round, done)] : MAJORITY_PRACTICE });
 const mjClean = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 15);
 const mjNorm = s => mjClean(s).normalize('NFC').replace(/[\s.,!?~'"‘’“”()·…\-]/g, '').toLowerCase();
 const mjSort = groups => [...groups].sort((a, b) => b.members.length - a.members.length || a.id - b.id);
@@ -5370,7 +5379,7 @@ const tooFew = r => (gamesFor(r.players.length).some(g => g.ready) ? '' : `${r.p
 const me = () => room.players.indexOf(S.me);
 const totalOf = h => !h.scores ? 0 : h.carry + Object.values(h.scores).reduce((s, x) => s + x.sum, 0), total = () => totalOf(H());
 let dealt = {};
-function deal() { const k = S.code + S.game + H().round + (G().dealKey?.(H()) || ''); if (dealt.k !== k) dealt = { k, d: G().deal(room, H().round) }; return dealt.d; }
+function deal() { const k = S.code + S.game + H().round + (G().dealKey?.(H()) || '') + (S.done?.[S.game] || ''); if (dealt.k !== k) dealt = { k, d: G().deal(room, H().round) }; return dealt.d; }
 const goal = () => G().goal(room.players.length);
 const roundName = r => (r ? `${r}판` : '연습'), after = h => Math.min(MAX_ROUND, h.last + 1);
 const following = h => (h.round ? Math.min(MAX_ROUND, h.round + 1) : after(h)); // 이 판을 버리고 갈 판. 연습이면 아직 안 한 첫 판
@@ -5557,7 +5566,7 @@ function start() {
 
 </script><script>
 // 게임 1 하아: 화면과 버튼. 공통 도우미는 app.js, 규칙은 haa.js에 있다
-const HAA_RULES = () => `<ol class="rule"><li>모두 같은 한마디를 말하지만, 받은 상황은 저마다 따로예요. <b>같은 상황을 받은 사람이 여럿일 수 있어요.</b></li><li>차례가 되면 <b>목소리와 표정만으로</b> 그 한마디를 말해요. 손짓, 몸짓, 다른 말은 안 돼요.</li><li>나머지는 10개 중 어떤 상황인지 골라요. 같은 상황을 여러 번 골라도 돼요.</li><li>모두 연기한 뒤 한 명씩 정답을 확인해요.</li><li>맞히면 1점, 내 연기를 맞힌 사람 한 명마다 1점이에요.</li></ol><p class="sub sm">못 들었으면 한 번만 다시 연기할 수 있어요. 손짓이나 다른 말을 했다면 그 사람은 맞힌 사람 수를 0명으로 넣어요.</p>`;
+const HAA_RULES = () => `<ol class="rule"><li>모두 같은 한마디를 말하지만, 받은 상황은 저마다 따로예요. <b>한 판에서 상황은 서로 겹치지 않아요.</b></li><li>차례가 되면 <b>목소리와 표정만으로</b> 그 한마디를 말해요. 손짓, 몸짓, 다른 말은 안 돼요.</li><li>나머지는 10개 중 어떤 상황인지 골라요. 같은 상황을 여러 번 골라도 돼요.</li><li>모두 연기한 뒤 한 명씩 정답을 확인해요.</li><li>맞히면 1점, 내 연기를 맞힌 사람 한 명마다 1점이에요.</li></ol><p class="sub sm">못 들었으면 한 번만 다시 연기할 수 있어요. 손짓이나 다른 말을 했다면 그 사람은 맞힌 사람 수를 0명으로 넣어요.</p>`;
 const table = d => `<ul class="sit">${haaTopic(d)[1].slice(0, d.L).map((t, i) => `<li><b>${ABCJ[i]}</b>${t}</li>`).join('')}</ul>`;
 const ABCJ = 'ABCDEFGHIJ';
 const say = d => haaTopic(d)[0];
@@ -5673,7 +5682,7 @@ const afterVote = () => { const h = H(), r = saidEnd(h); h.now = { sum: pointsIn
 UI.insider = {
   name: '인사이더', first: 'who', afterCard: 'q', prev: 'yg:prev:insider', card: '단어가', coverText: '내 역할', seenText: '다 같이 넘어가기', needMs: 3000,
   fresh: () => ({ round: 0, phase: 'intro', saw: false, peeked: false, held: 0, ask: null, talk: null, talkMs: 0, rang: false, ans: '', count: 0, said: null, yes: null, acc: null, edit: false, now: null, locked: false, last: 0, scores: {}, carry: 0 }),
-  goal: n => (n > 6 ? 2 : n > 4 ? 3 : 4), deal: dealInsider, rules: INSIDER_RULES, P: INSIDER,
+  goal: n => (n > 6 ? 2 : n > 4 ? 3 : 4), deal: (r, round) => dealInsider(r, round, undefined, S.done?.insider), rules: INSIDER_RULES, P: INSIDER,
   art: () => '<h1 class="bub q" tabindex="-1">누가 알고 있지?</h1>',
   key: h => [!!h.ask], rowText: x => x.t,
   cardFace: d => { const r = roleOf(d, me()); return `<p class="R">${ROLE[r]}</p><p class="S W">${slot(d)}</p><p>${NOTE[r]}</p><div class="fill"><i id="fill" style="width:${Math.min(100, seen() / 30)}%"></i></div>`; },
@@ -7125,7 +7134,7 @@ UI.majority = {
   bar: h => (h.phase === 'final' ? '<div><b>최종 결과</b></div><button data-a="menu">메뉴</button>' : null), card: '질문이', coverText: '',
   fresh: () => ({ round: 0, phase: 'intro', last: 0, scores: {}, carry: 0, tok: null, cur: null, lastRes: null, target: 8, badge: true }),
   sticky: h => ({ target: h.target, badge: h.badge }), carried: h => ({ target: h.target, badge: h.badge }),
-  deal: dealMajority, goal: () => 8, key: () => [], menu: () => '',
+  deal: (room, round) => dealMajority(room, round, S.done?.majority), goal: () => 8, key: () => [], menu: () => '',
   art: () => ART.svg('majority', 0, 'still'), intro: mjIntro, rules: mjRules,
   rowText: x => `${x.sum}점`,
   P: { write: () => mjWrite(), merge: () => (liveOn() ? mjMerge() : dpNeed()), score: () => (liveOn() ? mjResult() : dpNeed()) },
@@ -8552,7 +8561,7 @@ const paper = `<rect x="140" y="30" width="360" height="300" rx="18" fill="${W}"
 
 Object.assign(S, {
   haa: [
-    sc('한마디는 같고 상황은 달라요', '모두 같은 한마디를 받고, 상황은 사람마다 따로 뽑아요. 겹칠 수도 있어요. 내 상황은 꾹 눌러 몰래 봐요.', () => bub(320, 80, '“하아”', { f: 56 }) + card(130, 250, '나', '화남') + card(320, 250, '친구', '감동', { d: .2 }) + card(510, 250, '친구', '피곤', { d: .4 })),
+    sc('한마디는 같고 상황은 달라요', '모두 같은 한마디를 받고, 상황은 사람마다 다른 것을 받아요. 내 상황은 꾹 눌러 몰래 봐요.', () => bub(320, 80, '“하아”', { f: 56 }) + card(130, 250, '나', '화남') + card(320, 250, '친구', '감동', { d: .2 }) + card(510, 250, '친구', '피곤', { d: .4 })),
     sc('목소리와 표정만으로 연기', '손짓, 몸짓, 다른 말은 안 돼요. 그 한마디만 말해요.', () => P(0, 190, 250, { s: 2.4, l: '연기자', f: 30, m: 'M-5 5q5 7 10 0z' }) + bub(440, 130, '하아아…', { f: 48, d: .5, q: -90 }) + X_(440, 320, 40, 1) + T(440, 410, '손짓 금지', 36)),
     sc('어떤 상황인지 고르기', '듣는 사람은 자기 휴대폰에서 상황을 하나 골라요. 같은 상황을 또 골라도 돼요.', () => box(320, 80, 380, 68, 'A. 화가 났을 때') + box(320, 170, 380, 68, 'B. 감동했을 때', { b: SUN, d: .3 }) + box(320, 260, 380, 68, 'C. 피곤할 때', { d: .5 }) + line([[1, '영주'], [2, '의준']], 350, 1.1, .6)),
     sc('맞히면 둘 다 점수', '내가 맞히면 1점, 내 연기를 맞힌 사람 한 명마다 또 1점이에요.', () => P(1, 180, 270, { s: 2, l: '맞힌 사람', f: 28 }) + P(0, 460, 270, { s: 2, l: '연기자', f: 28 }) + box(180, 80, 130, 90, '+1', { f: 52, b: SUN, d: .5 }) + box(460, 80, 130, 90, '+1', { f: 52, b: SUN, d: .8 })),
@@ -9110,13 +9119,13 @@ const DB = window.YG_DB ?? 'https://boardgame-8dbe5-default-rtdb.asia-southeast1
 const SYNC_ON = !/claude|anthropic/i.test(location.hostname);
 const words = s => s.split(' ');
 // 모든 게임에서 넘기는 사람만 누르는 버튼
-const COMMON = words('round next final intro toCard toPlay drop setRound setPractice sync');
+const COMMON = words('swapTopic swapClear round next final intro toCard toPlay drop setRound setPractice sync');
 // who: 지금 넘기는 사람의 번호(-1은 방장). keys: 똑같이 맞출 값. drive: 넘기는 사람만 누르는 버튼.
 // norm: 넘기는 사람 혼자 보는 단계를 모두의 단계로 바꾼다. map: 받은 단계를 내 역할에 맞는 화면으로 바꾼다.
 // enter: 그 단계에 들어갈 때 내 점수를 계산한다
 const lead = f => h => (['intro', 'final'].includes(h.phase) ? -1 : f());
 const SYNC = {
-  majority: { who: () => -1, keys: words('round phase last tok target badge cur lastRes scores'), drive: words('lvNext mjReset mjConfirm mjPick mjResetMerge mjTarget mjBadge'),
+  majority: { who: () => -1, keys: words('sw round phase last tok target badge cur lastRes scores'), drive: words('lvNext mjReset mjConfirm mjPick mjResetMerge mjTarget mjBadge'),
     changed: h => { for (const x of Object.values(h.scores)) x.sum = x.gains[me()]; } },
   codename: { who: () => -1, keys: words('round phase last tok mix spyOff timer turn revealed clue log win winWhy'), drive: words('lvNext cnMix cnSwapSpy cnTimer'), changed: () => {} },
   mafia: { who: () => -1, keys: words('round phase last tok ext revealRole day roles alive shield lastSaved lastExec accused voteRes judgeRes morningMsg notes log win winWhy over'), drive: words('lvNext mfExt mfRev mfGoVote mfGoJudge mfNextNight'),
@@ -9137,7 +9146,7 @@ const SYNC = {
   brain: { lock: true, who: () => -1, keys: words('round phase last mode size labels sel out s log adj got game'), hold: [], board: true },
   haa: { who: h => (h.phase === 'reveal' ? deal().turn[h.r] : -1), keys: words('round phase last r open'),
     drive: words('skip toReveal ropen rnext rback'), norm: h => (h.phase === 'wait' ? 'play' : h.phase), enter: { score: () => finish() } },
-  insider: { who: lead(() => deal().master), keys: words('round phase last said yes acc'),
+  insider: { who: lead(() => deal().master), keys: words('sw tok round phase last said yes acc'),
     drive: words('iGot iFail iBack iVote iTalk iSaid iYes iAcc iOpen iEnd iLast iPrev iEdit iKeep'), enter: { score: () => afterVote() } },
   topten: { who: lead(() => deal().pd), keys: words('round phase last easy left used log theme miss tok calls'),
     drive: words('tTheme tPick tBad tCall tDo tUndo tMiss tEnd tEdit tKeep tEasy tNum tOpen2 tFix tFixOk fix lvNext'),
@@ -9205,7 +9214,7 @@ function canon() {
   if (S.view !== 'play' || !SYNC[S.game]) return { view: S.view, game: S.game, h: null };
   const c = cfg(), h = H(), o = Object.fromEntries(c.keys.map(k => [k, h[k]]));
   o.phase = c.norm ? c.norm(h) : h.phase;
-  return { view: S.view, game: S.game, h: o };
+  return { view: S.view, game: S.game, h: o, x: S.done };
 }
 function publish() {
   if (!SYNC_ON || !gotFirst || !S.me || S.loose || !(S.view === 'play' || S.view === 'games')) return;
@@ -9238,6 +9247,7 @@ function follow() {
   if (!SYNC_ON || S.loose || !msg || !S.me || !(S.view === 'play' || S.view === 'games')) return;
   if (msg.by === uid || msg.id === S.seen) return;
   S.seen = msg.id;
+  if (msg.x) { S.done = msg.x; doneSave(msg.x); }
   const tag = [msg.view, msg.game, msg.h?.phase, msg.h?.round].join(), moved = tag !== S.tag;
   if (moved && dlg.open) dlg.close();
   const prevPhase = S.tagGame === msg.game ? S.tagPhase : null;
@@ -9257,7 +9267,9 @@ function follow() {
     const { phase, ...data } = m;
     if (c.board) h.board = !!S.host;
     if (data.qm !== undefined) h.qm = data.qm; // 'first'를 정하는 값은 먼저 맞춘다
-    const restart = phase !== 'intro' && (m.round !== h.round || h.phase === 'intro' || (phase === first() && prevPhase && prevPhase !== phase));
+    const swapped = (m.sw || 0) > (h.sw || 0) && m.round === h.round;
+    if (swapped) setTimeout(() => toast('주제가 바뀌었어요. 다시 확인해 주세요.'));
+    const restart = phase !== 'intro' && (swapped || m.round !== h.round || h.phase === 'intro' || (phase === first() && prevPhase && prevPhase !== phase));
     const was = { phase: restart ? 'intro' : prevPhase, num: h.num };
     if (restart) { startRound(m.round); h = H(); was.num = h.num; }
     Object.assign(h, data);
@@ -9330,7 +9342,7 @@ render = function () {
   render0(); publish(); decorate();
 };
 const create0 = A.create;
-A.create = () => { create0(); S.host = true; S.force = false; S.base = S.seen = S.tag = null; };
+A.create = () => { create0(); S.done = store.get('yg:done') || {}; S.host = true; S.force = false; S.base = S.seen = S.tag = null; };
 A.loose = () => { if (dlg.open) dlg.close(); S.loose = !S.loose; if (!S.loose) S.seen = null; };
 A.force = () => { ask('내가 대신 넘길까요?', '넘길 사람이 자리를 비웠거나 휴대폰이 안 될 때만 눌러 주세요. 그동안 원래 넘기던 사람은 누를 수 없어요.', '대신 넘길게요', () => { S.force = true; S.lockDrv = true; S.took = true; }); return 1; };
 A.hostDrop = () => { const h = H(), r = following(h); if ((h.round || h.last) >= MAX_ROUND) return 1; ask('이 판을 버릴까요?', `진행하던 사람이 못 할 때 쓰세요. 모두 함께 <b>${r}판</b>으로 넘어가요.`, `${r}판으로`, () => { if (G().coop) G().drop(h); else delete h.scores[h.round]; S.force = true; S.lockDrv = false; S.took = true; startRound(r); }); return 1; };
@@ -9478,6 +9490,45 @@ ART.svg = (...a) => { const s = artSvg0(...a); return room?.mode === 9 ? s.repla
 let wake = null;
 async function keepAwake() { try { const on = ['play', 'games', 'room'].includes(S.view); if (!on && wake) { await wake.release(); wake = null; } if (on && !wake && document.visibilityState === 'visible') { wake = await navigator.wakeLock?.request('screen'); wake?.addEventListener('release', () => { wake = null; }); } } catch {} }
 document.addEventListener('click', keepAwake); document.addEventListener('visibilitychange', keepAwake);
+
+</script><script>
+// '이 주제 했어요': 넘긴 주제는 방 전체에 공유하고, 각 휴대폰에 남겨 다음에도 안 나오게 한다
+const SWAP = { majority: { phase: 'write', text: () => deal().prompt }, insider: { phase: 'card', text: () => insiderWord(deal()) } };
+const doneList = g => S.done?.[g] || [];
+const swapAble = () => SYNC_ON && !!S.code && !!msg && !S.loose && S.view === 'play' && !!SWAP[S.game] && canDrive();
+function doneSave(x) { // 방의 목록을 이 휴대폰에도 남긴다. 빈 목록은 '비우기'를 뜻한다
+  const kept = store.get('yg:done') || {};
+  for (const [g, list] of Object.entries(x || {})) kept[g] = list.length ? [...new Set([...(kept[g] || []), ...list])] : [];
+  store.set('yg:done', kept);
+}
+Object.assign(A, {
+  swapTopic() {
+    const g = S.game, round = H().round;
+    ask('이 주제는 해 봤나요?', '다른 주제로 바꾸고, 다음에도 안 나오게 해요. 모두 카드를 다시 확인해 주세요.', '했어요, 바꾸기', () => {
+      const text = SWAP[g].text(), sw = (H().sw || 0) + 1;
+      S.done = { ...S.done, [g]: [...doneList(g), topicId(text)] };
+      doneSave(S.done);
+      startRound(round); Object.assign(H(), { sw, phase: SWAP[g].phase, tok: newTok() });
+      if (SWAP[g].text() === text) setTimeout(() => toast('남은 새 주제가 없어요. 목록을 비워 주세요.'));
+    });
+    return 1;
+  },
+  swapClear() {
+    ask('넘긴 주제를 다시 나오게 할까요?', `이 게임에서 넘긴 주제 ${doneList(S.game).length}개가 다시 나올 수 있어요.`, '다시 나오게', () => { S.done = { ...S.done, [S.game]: [] }; doneSave(S.done); });
+    return 1;
+  },
+});
+const render2 = render;
+render = function () {
+  render2();
+  if (!swapAble() || !H() || dlg.open) return;
+  const h = H(), n = doneList(S.game).length;
+  const html = h.phase === SWAP[S.game].phase && h.round ? btn('swapTopic', '이 주제 했어요', 't')
+    : h.phase === 'intro' && S.host && n ? btn('swapClear', `넘긴 주제 ${n}개 다시 나오게`, 't') : '';
+  if (!html) return;
+  const wait = foot.querySelector('.wait'); if (wait) wait.insertAdjacentHTML('beforebegin', html); else foot.insertAdjacentHTML('beforeend', html);
+  measure();
+};
 
 </script><script>start()</script>
 </body></html>
